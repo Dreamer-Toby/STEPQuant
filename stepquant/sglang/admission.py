@@ -1,8 +1,9 @@
-"""Actual-allocation admission for SGLang 0.5.12 (fresh requests only)."""
+"""Actual-allocation admission for SGLang 0.5.12 and >=1.0 (fresh requests only)."""
 import copy
 import logging
 import os
 from functools import lru_cache
+from .compat import add_req_result_enum, package_version, pp_max_micro_batch_size, prefill_occupancy_offset
 
 
 @lru_cache(maxsize=1)
@@ -20,19 +21,19 @@ METRICS = dict(admitted=0, paused=0, occupancy=0., peak_occupancy=0.)
 def occupancy(adder):
     allocator = adder.token_to_kv_pool_allocator
     # Include prefills accepted in this scheduler pass but not allocated yet.
-    return min(1., (allocator.size - allocator.available_size() + adder.cur_rem_token_offset) / allocator.size)
+    return min(1., (allocator.size - allocator.available_size() + prefill_occupancy_offset(adder)) / allocator.size)
 
 
 def running_offset(original, self, req):
     return self.page_size  # one decode page, never the requested completion budget
 
 
-def update_budget(original, self, prefix_len, extend_input_len, max_new_tokens):
-    return original(self, prefix_len, extend_input_len, min(max_new_tokens, 1))
+def update_budget(original, self, prefix_len, extend_input_len, max_new_tokens, *args, **kwargs):
+    return original(self, prefix_len, extend_input_len, min(max_new_tokens, 1), *args, **kwargs)
 
 
 def add_one(original, self, req, *args, **kwargs):
-    from sglang.srt.managers.schedule_policy import AddReqResult
+    AddReqResult = add_req_result_enum()
     used = occupancy(self)
     METRICS['occupancy'] = used
     METRICS['peak_occupancy'] = max(used, METRICS['peak_occupancy'])
@@ -54,20 +55,21 @@ def add_one(original, self, req, *args, **kwargs):
         METRICS['admitted'] += len(self.can_run_list) - before
 
 
-def internal_state(original, self, request):
-    result = original(self, request)
+def internal_state(original, self, *args, **kwargs):
+    result = original(self, *args, **kwargs)
     allocator = self.token_to_kv_pool_allocator
     import hashlib
     from pathlib import Path
-    from importlib.metadata import version
-    result.internal_state['stepquant_versions']={k:version(k) for k in ('torch','sglang','triton','transformers')}
+    result.internal_state['stepquant_versions']={k:package_version(k) for k in ('torch','sglang','triton','transformers')}
     result.internal_state['stepquant_state_format']=os.environ.get('STEPQUANT_STATE_FORMAT','stepquant')
     result.internal_state['stepquant_runtime_identity']=dict(runtime_identity(self.server_args.model_path),
         server_args={k:getattr(self.server_args,k,None) for k in (
             'dtype','quantization','tp_size','context_length','attention_backend','linear_attn_backend',
-            'reasoning_parser','disable_cuda_graph','cuda_graph_bs','cuda_graph_max_bs','max_running_requests',
+            'reasoning_parser','disable_cuda_graph','cuda_graph_bs','cuda_graph_max_bs',
+            'cuda_graph_bs_decode','cuda_graph_max_bs_decode','max_running_requests',
             'mem_fraction_static','chunked_prefill_size','max_total_tokens','kv_cache_dtype',
-            'disable_radix_cache','mamba_scheduler_strategy','mamba_ssm_dtype','random_seed')})
+            'disable_radix_cache','mamba_scheduler_strategy','mamba_radix_cache_strategy',
+            'mamba_ssm_dtype','random_seed')})
     plan=os.environ.get('STEPQUANT_PLAN')
     result.internal_state['stepquant_plan_sha256']=hashlib.sha256(Path(plan).read_bytes()).hexdigest() if plan else None
     result.internal_state['stepquant_admission'] = dict(
@@ -97,6 +99,10 @@ def prefill_pass(original, self, *args, **kwargs):
         METRICS['paused']+=1
         METRICS['occupancy']=used
         METRICS['peak_occupancy']=max(METRICS['peak_occupancy'],used)
+        if 'running_batch' in kwargs:
+            return None, kwargs['running_batch']
+        if len(args)>=2:
+            return None, args[1]
         return None
     self._stepquant_chunk_slot_credit=int(chunk is not None and chunk.req_pool_idx is not None)
     try:
@@ -105,17 +111,16 @@ def prefill_pass(original, self, *args, **kwargs):
         self._stepquant_chunk_slot_credit=0
 
 
-def allocatable(original, self, running_bs):
+def allocatable(original, self, running_bs, *args, **kwargs):
     # A chunk continuation already owns a request slot but is also included in
     # adder.can_run_list. Upstream's comparison otherwise counts it twice and
     # latches batch_is_full one request below the configured capacity.
-    from sglang.srt.server_args import get_global_server_args
-    return min(get_global_server_args().pp_max_micro_batch_size-running_bs,
+    return min(pp_max_micro_batch_size(self)-running_bs,
                self.req_to_token_pool.available_size()+getattr(self,'_stepquant_chunk_slot_credit',0))
 
 
-def retract(original, self, *args, **kwargs):
-    result=original(self,*args,**kwargs)
+def retract(original, *args, **kwargs):
+    result=original(*args,**kwargs)
     METRICS['retracted_requests']=METRICS.get('retracted_requests',0)+len(result[0])
     METRICS['aborted_requests']=METRICS.get('aborted_requests',0)+len(result[2])
     return result

@@ -161,6 +161,9 @@ class PackedStatePool:
     def nbytes(self):
         return self.data.numel()
 
+    def is_contiguous(self):
+        return True
+
     def configure_writeback(self, stream, chunk):
         """Bind a capture's writer without replacing state or scratch storage.
 

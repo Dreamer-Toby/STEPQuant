@@ -11,11 +11,13 @@ def arrange_logits(Source,Output,ROWS:tl.constexpr,LOCAL:tl.constexpr,VOCAB:tl.c
     value=tl.load(Source+source_index,row<ROWS,0)
     tl.store(Output+row*STRIDE+column,value,row<ROWS)
 
-def get_logits(original,self,hidden_states,lm_head,logits_metadata,embedding_bias=None):
-    if (hidden_states.shape[0]!=512 or not hidden_states.is_cuda
+def get_logits(original,self,hidden_states,lm_head,logits_metadata,embedding_bias=None,*args,**kwargs):
+    use_logits_buffer=kwargs.get('use_logits_buffer',True)
+    if (hidden_states.shape[0]!=512 or not hidden_states.is_cuda or not use_logits_buffer or args
+        or (kwargs and set(kwargs) - {'use_logits_buffer'})
         or not self.do_tensor_parallel_all_gather or self.use_attn_tp_group
         or self.do_tensor_parallel_all_gather_dp_attn or self.final_logit_softcapping):
-        return original(self,hidden_states,lm_head,logits_metadata,embedding_bias)
+        return original(self,hidden_states,lm_head,logits_metadata,embedding_bias,*args,**kwargs)
     from sglang.srt.distributed import get_tp_group
     local=self._compute_lm_head(hidden_states,lm_head,embedding_bias)
     if self.logit_scale is not None:local.mul_(self.logit_scale)

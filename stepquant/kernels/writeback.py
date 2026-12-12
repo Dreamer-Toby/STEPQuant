@@ -139,3 +139,8 @@ class WritebackGraph:
         for pool in self.pools:
             pool.completion = self.completion
             pool.pending = True
+
+    def reset(self):
+        self.forward.reset()
+        if self.background is not None:
+            self.background.reset()

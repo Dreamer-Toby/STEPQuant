@@ -6,12 +6,14 @@ Run the commands below from the repository root. Model checkpoints and datasets 
 
 ## 1. Prepare environments
 
-The tested serving stack is **SGLang 0.5.12**, **PyTorch 2.11.0**, and **Triton 3.7.1** with a working CUDA toolkit. Calibration needs Transformers **5.8.1** for Qwen or **4.57.1** with `fla-core==0.4.1` for Kimi.
+The tested serving stack for the paper results is **SGLang 0.5.12**, **PyTorch 2.11.0**, and **Triton 3.7.1** with a working CUDA toolkit. Calibration needs Transformers **5.8.1** for Qwen3.5/3.8, **>=5.26.0** (with `tiktoken`) for Qwen4 (`qwen4`, `qwen4_moe`, `qwen4_exp`), or **4.57.1** with `fla-core==0.4.1` for Kimi. Qwen4 serving uses **SGLang >= 1.0** with Qwen4 model support (`sgl-project/sglang` main / Qwen4 release).
 
 ```bash
 bash scripts/reuse_sglang_env.sh /path/to/sglang-env
+bash scripts/reuse_sglang_env.sh /path/to/sglang-qwen4-env .venv-serving-qwen4  # optional, for Qwen4
 bash scripts/reuse_eval_env.sh .venv-serving
 bash scripts/reuse_calibration_env.sh /path/to/qwen-env qwen
+bash scripts/reuse_calibration_env.sh /path/to/qwen4-env qwen4
 bash scripts/reuse_calibration_env.sh /path/to/kimi-env kimi
 ```
 
@@ -43,6 +45,21 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 .venv-serving/bin/python -m stepquant.sglang \
 ```
 
 For Kimi, use its checkpoint and `kimi-stepquant6.pt`, add `--trust-remote-code`, and omit `--reasoning-parser qwen3`. For STEPQuant@4, change both the format and plan to `stepquant4`.
+
+Qwen4 (`Qwen4-35B-A3B`) example with STEPQuant@6 (requires SGLang >= 1.0 with Qwen4 support; PLE n-gram embeddings offload to host memory automatically for BF16 checkpoints):
+
+```bash
+.venv-eval/bin/python -m stepquant.reproduction \
+  --models qwen4 --formats stepquant6 --devices 0,1,2,3
+
+CUDA_VISIBLE_DEVICES=0,1,2,3 .venv-serving-qwen4/bin/python -m stepquant.sglang \
+  --model-path /path/to/Qwen4-35B-A3B --trust-remote-code --tp-size 4 \
+  --state-format stepquant6 --plan artifacts/reproduction/plans/qwen4-stepquant6.pt \
+  --attention-backend triton --reasoning-parser qwen4 \
+  --context-length 131072 --chunked-prefill-size 2048 \
+  --mem-fraction-static 0.85 --served-model-name stepquant \
+  --host 127.0.0.1 --port 31080
+```
 
 ## 4. Evaluate
 

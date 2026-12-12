@@ -16,6 +16,8 @@ def commands(preset, models, batches, models_config, output, devices=None):
         raise ValueError('paper presets require symmetric STEPQuant')
     jobs = {}
     for name in models:
+        if name not in preset['models']:
+            raise ValueError(f"preset does not define model '{name}'; available: {sorted(preset['models'])}")
         model = models_config[name]
         if model['weights'] != 'bf16':
             raise ValueError('decode throughput presets require BF16 checkpoints')
@@ -31,7 +33,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', default='configs/benchmarks/stepquant6.json')
     p.add_argument('--models-config', default='configs/models.json')
-    p.add_argument('--models', nargs='+', choices=('qwen', 'kimi'), default=['qwen', 'kimi'])
+    p.add_argument('--models', nargs='+', choices=('qwen', 'qwen4', 'kimi'), default=['qwen', 'kimi'])
     p.add_argument('--batches', nargs='+', type=int, choices=(32, 64, 128, 256, 512), default=[32, 64, 128, 256, 512])
     p.add_argument('--devices', help='override visible CUDA devices for both modes')
     p.add_argument('--output', default='artifacts/benchmarks')

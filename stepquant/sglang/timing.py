@@ -4,14 +4,14 @@ import hashlib
 import os
 from pathlib import Path
 import torch
-from importlib.metadata import version
 
 _kernel_sha256={p.name:hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted((Path(__file__).parents[1]/'kernels').glob('*.py'))}
 _moe_root=Path(os.environ['SGLANG_MOE_CONFIG_DIR']) if os.environ.get('SGLANG_MOE_CONFIG_DIR') else None
 from stepquant.device import tuning_identity, public_metadata
 _moe_sha256=json.loads(os.environ['STEPQUANT_MOE_TEMPLATE_SHA256']) if os.environ.get('STEPQUANT_MOE_TEMPLATE_SHA256') else (tuning_identity(_moe_root) if _moe_root else {})
-_versions={name:version(name) for name in ('torch','triton','sglang')}
+from .compat import package_version
+_versions={name:package_version(name) for name in ('torch','triton','sglang')}
 _events=[]
 _segment=0
 _rank=0
@@ -32,8 +32,8 @@ def forward(original,self,forward_batch,*args,**kwargs):
     return original(self,forward_batch,*args,**kwargs)
 
 
-def internal_state(original,self,request):
-    result=original(self,request)
+def internal_state(original,self,*args,**kwargs):
+    result=original(self,*args,**kwargs)
     # The benchmark explicitly requests this snapshot after generation finishes.
     # Events include scheduler/CPU gaps between decode starts, but exclude prefill.
     torch.cuda.synchronize()
