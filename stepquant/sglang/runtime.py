@@ -92,12 +92,16 @@ class TemporalPages:
     @property
     def shape(self):
         return (self.numel(),)
+    def is_contiguous(self):
+        return False
     dtype=torch.uint8
 
 
 def pool_init(original,self,**kwargs):
     if kwargs.get('speculative_num_draft_tokens') is not None:
         raise ValueError('STEPQuant currently does not support speculative decoding')
+    if kwargs.get('enable_linear_replayssm') or kwargs.get('enable_linear_replayssm_spec'):
+        raise ValueError('STEPQuant does not support ReplaySSM alongside compressed states')
     params=kwargs['cache_params']
     heads,values,keys=params.shape.temporal  # SGLang uses [H,V,K]
     plans=local_plans(kwargs['mamba_layer_ids'],heads,kwargs['device'],keys)
@@ -137,6 +141,8 @@ def pool_alloc(original,self,need_size):
         return None
     slots=self.free_slots[:need_size]
     self.free_slots=self.free_slots[need_size:]
+    for sibling in getattr(self,'_slot_siblings',()):
+        sibling.reset_slots(slots)
     for conv in self.mamba_cache.conv:
         conv[:,slots]=0
     for p in self.mamba_cache.temporal.pages:
@@ -144,26 +150,52 @@ def pool_alloc(original,self,need_size):
     return slots
 
 
-def pool_copy_from(original,self,src_index,dst_index):
+def pool_clear_slots(original,self,indices):
+    for sibling in getattr(self,'_slot_siblings',()):
+        sibling.reset_slots(indices)
+    idx64=indices.to(torch.int64)
     for conv in self.mamba_cache.conv:
-        conv[:,dst_index]=conv[:,src_index]
+        conv.index_fill_(1,idx64,0)
     for p in self.mamba_cache.temporal.pages:
-        p.copy(src_index,dst_index)
+        p.clear(indices)
+
+
+def pool_copy_from(original,self,src_index=None,dst_index=None,*,src_indices=None,dst_indices=None):
+    src=src_index if src_index is not None else src_indices
+    dst=dst_index if dst_index is not None else dst_indices
+    for conv in self.mamba_cache.conv:
+        conv[:,dst]=conv[:,src]
+    for p in self.mamba_cache.temporal.pages:
+        p.copy(src,dst)
+    for sibling in getattr(self,'_slot_siblings',()):
+        sibling.copy_slots(src,dst)
 
 
 def pool_get_cpu_copy(original,self,indices):
     torch.cuda.synchronize()
-    return ([c[:,indices].cpu() for c in self.mamba_cache.conv],
-            [p.data[indices].cpu() for p in self.mamba_cache.temporal.pages])
+    convs=[c[:,indices].cpu() for c in self.mamba_cache.conv]
+    pages=[p.data[indices].cpu() for p in self.mamba_cache.temporal.pages]
+    siblings=getattr(self,'_slot_siblings',())
+    if siblings:
+        return (convs,pages,[s.get_cpu_slots(indices) for s in siblings])
+    return (convs,pages)
 
 
 def pool_load_cpu_copy(original,self,mamba_cache_cpu,indices):
-    convs,pages=mamba_cache_cpu
+    siblings=getattr(self,'_slot_siblings',())
+    siblings_cpu=None
+    if siblings and len(mamba_cache_cpu)>=3:
+        siblings_cpu=mamba_cache_cpu[-1]
+        mamba_cache_cpu=mamba_cache_cpu[:-1]
+    convs,pages=mamba_cache_cpu[0],mamba_cache_cpu[1]
     for dst,src in zip(self.mamba_cache.conv,convs):
         dst[:,indices]=src.to(dst.device)
     for dst,src in zip(self.mamba_cache.temporal.pages,pages):
         dst.wait()
         dst.data[indices]=src.to(dst.device)
+    if siblings_cpu is not None:
+        for sibling,data in zip(siblings,siblings_cpu):
+            sibling.load_cpu_slots(data,indices)
 
 
 def pool_get_contiguous_buf_infos(original,self):
@@ -268,23 +300,90 @@ def capture_graph(original,self,bs,forward,stream_idx=None):
     return (WritebackGraph(graph,tasks,joined=True) if tasks else graph),output
 
 
+def capture_graph_v1(original,self,shape_key,forward_fn,*args,**kwargs):
+    if type(self._cuda_graph_runner).__name__ != 'DecodeCudaGraphRunner':
+        return original(self,shape_key,forward_fn,*args,**kwargs)
+    from stepquant.kernels.writeback import defer_writeback, WritebackGraph
+    bs=shape_key.size
+    state_format_name=state_format().name
+    six_priority=False
+    if state_format_name=='stepquant6':
+        from stepquant.kernels.profiles import stepquant6_profile
+        from stepquant.kernels.resources import writeback_resources
+        pools=[pool for temporal in tuple(_temporal_pools) for pool in temporal.pages
+               if pool.writeback_stream is not None]
+        for pool in pools:
+            sms,chunk=writeback_settings(pool.plan.architecture,bs)
+            resources=writeback_resources(pool.device,sms)
+            pool.configure_writeback(resources.stream,chunk)
+        if pools:
+            six_priority=stepquant6_profile(pools[0].plan.architecture,bs).foreground_priority
+            _writeback_profiles[str(bs)]=dict(requested_sms=resources.requested_sms,
+                                             actual_sms=resources.actual_sms,chunk=chunk)
+            log.warning('STEPQuant6 capture: batch=%d background_sms=%d requested_sms=%d chunk=%d',
+                        bs,resources.actual_sms,resources.requested_sms,chunk)
+    tasks=[]
+    @functools.wraps(forward_fn)
+    def capture_forward(*fargs,**fkwargs):
+        if not torch.cuda.is_current_stream_capturing():
+            return forward_fn(*fargs,**fkwargs)
+        pools=[pool for temporal in tuple(_temporal_pools) for pool in temporal.pages
+               if pool.writeback_stream is not None]
+        with defer_writeback(pools,attention_windows=True,joined=True) as captured:
+            result=forward_fn(*fargs,**fkwargs)
+        tasks.extend(captured)
+        return result
+    selected=(os.environ.get('STEPQUANT_ARCHITECTURE'),bs,
+              os.environ.get('STEPQUANT_WRITEBACK_ACTUAL_SMS'))
+    format_name=os.environ.get('STEPQUANT_STATE_FORMAT')
+    storage=os.environ.get('STEPQUANT_STATE_STORAGE')
+    byte_priority=(storage=='byte'
+        and selected in (('kda',64,'24'),('kda',512,'64'),
+                         ('gdn',128,'56'),('gdn',256,'56'),('gdn',512,'64'))
+        and format_name=='stepquant4')
+    packed_priority=(storage=='packed'
+        and selected in (('kda',512,'56'),('kda',512,'64'))
+        and format_name=='stepquant4')
+    priority=(six_priority or byte_priority or packed_priority) and torch.cuda.get_device_capability()==(8,0)
+    if priority:
+        from stepquant.kernels.priority_graph import PriorityDecodeGraph
+        orig_graph_cls=torch.cuda.CUDAGraph
+        torch.cuda.CUDAGraph=PriorityDecodeGraph
+        try:
+            result=original(self,shape_key,capture_forward,*args,**kwargs)
+        finally:
+            torch.cuda.CUDAGraph=orig_graph_cls
+        graph=self._graphs.get(shape_key)
+        if hasattr(graph,'priority_counts'):
+            log.warning('STEPQuant priority decode: batch=%d foreground_nodes=%d writeback_nodes=%d',
+                        bs,*graph.priority_counts)
+    else:
+        result=original(self,shape_key,capture_forward,*args,**kwargs)
+    if tasks and shape_key in self._graphs:
+        self._graphs[shape_key]=WritebackGraph(self._graphs[shape_key],tasks,joined=True)
+    return result
+
+
 def validate_runner(original,self,*args,**kwargs):
+    from .compat import dp_attention_enabled, mamba_extra_buffer_enabled
     from .plugin import verify_hooks
     verify_hooks()
     bound=inspect.signature(original).bind(self,*args,**kwargs).arguments
     server=bound['server_args']
     if not server.disable_radix_cache:
         raise ValueError('STEPQuant requires --disable-radix-cache until prefix-state tracking is enabled')
-    if server.enable_mamba_extra_buffer():
-        raise ValueError('STEPQuant requires --mamba-scheduler-strategy no_buffer')
+    if mamba_extra_buffer_enabled(server):
+        raise ValueError('STEPQuant requires no_buffer mamba cache strategy')
     if getattr(server,'enable_memory_saver',False):
         raise ValueError('STEPQuant does not yet support SGLang memory-saver pause/resume')
-    if getattr(server,'pp_size',1)!=1 or getattr(server,'enable_dp_attention',False):
+    if getattr(server,'pp_size',1)!=1 or dp_attention_enabled(server):
         raise ValueError('STEPQuant currently supports ordinary tensor parallelism only')
     if getattr(server,'speculative_algorithm',None):
         raise ValueError('STEPQuant does not support speculative decoding')
     if getattr(server,'disaggregation_mode','null') not in ('null',None):
         raise ValueError('STEPQuant does not support disaggregated serving')
+    if getattr(server,'enable_linear_replayssm',False) or getattr(server,'enable_int8_mamba_checkpoint',False):
+        raise ValueError('STEPQuant is incompatible with ReplaySSM or INT8 mamba checkpoints')
     if any(getattr(server,key,None) not in (None,'triton') for key in
            ('linear_attn_backend','linear_attn_decode_backend','linear_attn_prefill_backend')):
         raise ValueError('STEPQuant requires --linear-attn-backend triton')
@@ -322,3 +421,34 @@ def size_pool(original,self,total_rest_memory):
     # Upstream deducted the dense estimate; use the actual packed bytes instead.
     # Slot zero is allocated as a sentinel and is accounted for as well.
     return result+(server.max_mamba_cache_size*(dense-compact)-compact)/(1<<30)
+
+
+def size_pool_v1(original,self,total_rest_memory):
+    from stepquant.kernels.pool import packed_layout
+    from sglang.srt.runtime_context import get_context,get_memory,get_schedule
+    params=self.mambaish_config.mamba2_cache_params
+    heads,values,keys=params.shape.temporal
+    plans=local_plans(params.layers,heads,'cpu',keys)
+    conv_bytes=sum(__import__('math').prod(shape) for shape in params.shape.conv)*params.dtype.conv.itemsize*len(params.layers)
+    spec=state_format()
+    compact=conv_bytes+sum((packed_layout(p,values,os.environ.get("STEPQUANT_STATE_STORAGE","packed")) if spec.kind=="stepquant" else format_layout(p,values,spec))[-1] for p in plans)
+    dense=params.mamba_cache_per_req
+    extra_per_slot=int(getattr(self,'extra_mamba_cache_bytes_per_req',0))
+    sched=get_schedule()
+    mem=get_memory()
+    if sched.max_mamba_cache_size is None and not (mem.disable_radix_cache and sched.max_running_requests is not None):
+        state_budget=total_rest_memory*sched.mamba_full_memory_ratio/(1+sched.mamba_full_memory_ratio)
+        per_slot=compact+extra_per_slot
+        count=max(0,int(state_budget*(1<<30)//per_slot)-1)
+        from sglang.srt.distributed import get_tp_group
+        group=get_tp_group()
+        if group.world_size>1:
+            shared=torch.tensor(count,dtype=torch.int64)
+            torch.distributed.all_reduce(shared,op=torch.distributed.ReduceOp.MIN,group=group.cpu_group)
+            count=shared.item()
+        if count<1:
+            raise ValueError('insufficient memory for a STEPQuant request slot')
+        get_context().override('stepquant.mamba_pool_size',max_mamba_cache_size=count*getattr(self,'attn_dp_size',1))
+    result=original(self,total_rest_memory)
+    main_slots=get_schedule().max_mamba_cache_size
+    return result+((main_slots+1)*(dense-compact))/(1<<30)

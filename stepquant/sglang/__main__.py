@@ -1,13 +1,20 @@
-"""Launch the pinned SGLang server with the STEPQuant plugin in every TP worker."""
+"""Launch an SGLang server with the STEPQuant plugin in every TP worker."""
 import argparse
 import os
 from pathlib import Path
-from importlib.metadata import version,entry_points
-from .config import request_limit, graph_batches
+from importlib.metadata import entry_points
+from .compat import (
+    check_sglang_version,
+    default_launch_flags,
+    extract_model_path,
+    model_architecture,
+    model_type_from_path,
+)
+from .config import request_limit
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__,epilog='Other options are forwarded to SGLang 0.5.12.')
+    parser=argparse.ArgumentParser(description=__doc__,epilog='Other options are forwarded to SGLang.')
     parser.add_argument('--plan')
     parser.add_argument('--state-format',default='stepquant')
     parser.add_argument('--state-storage',choices=('packed','byte'),default='packed',help='byte: one signed byte per STEPQuant code; uses more memory than packed')
@@ -27,8 +34,16 @@ def main():
         limit=request_limit(args.workload,args.max_running_requests)
     except ValueError as error:
         parser.error(str(error))
-    if version('sglang')!='0.5.12':
-        raise RuntimeError('install the sglang==0.5.12 optional dependency')
+    model_path=extract_model_path(remaining)
+    model_type=None
+    architecture=None
+    if model_path is not None:
+        model_type=model_type_from_path(model_path)
+        try:
+            architecture=model_architecture(model_type)
+        except ValueError as error:
+            parser.error(str(error))
+    check_sglang_version(model_type)
     if not any(ep.name=='stepquant' for ep in entry_points(group='sglang.srt.plugins')):
         raise RuntimeError('install STEPQuant with pip install -e . so worker processes can load its plugin')
     from stepquant.formats import get_format
@@ -59,6 +74,13 @@ def main():
         parser.error('writeback SM budget and chunk must be nonnegative')
     chunk=args.writeback_chunk if args.writeback_chunk is not None else ('auto' if spec.name=='stepquant6' else 64)
     os.environ['STEPQUANT_WRITEBACK_CHUNK']=str(chunk)
+    if model_type is not None:
+        os.environ['STEPQUANT_MODEL_TYPE']=model_type
+    if architecture is not None:
+        os.environ['STEPQUANT_ARCHITECTURE']=architecture
+        default_budget=24 if architecture=="gdn" else 32
+        budget=args.writeback_sm_budget if args.writeback_sm_budget is not None else ('auto' if spec.name=='stepquant6' else default_budget)
+        os.environ['STEPQUANT_WRITEBACK_SMS']=str(budget)
     templates=args.moe_config_dir or os.environ.get('SGLANG_MOE_CONFIG_DIR')
     if templates:
         import json
@@ -83,28 +105,22 @@ def main():
     from sglang.srt.utils import kill_process_tree
     # Evaluation disables radix caching. Paper five-slot serving memory uses
     # prefix-state accounting; these evaluation defaults remain unchanged.
-    defaults=['--disable-radix-cache','--mamba-scheduler-strategy','no_buffer','--linear-attn-backend','triton',
-              '--linear-attn-decode-backend','triton','--linear-attn-prefill-backend','triton']
-    if args.kernel_backend=='native':defaults+=['--mamba-ssm-dtype','float32']
-    defaults += ['--max-running-requests',str(limit)]
-    # Capture every requested tier directly instead of padding B32 to B64.
-    options={arg.split('=',1)[0] for arg in remaining}
-    if not options.intersection({'--cuda-graph-bs','--cuda-graph-max-bs'}):
-        defaults += ['--cuda-graph-bs',*[str(n) for n in graph_batches(limit)],'--cuda-graph-max-bs',str(limit)]
+    defaults,remaining=default_launch_flags(limit,remaining,args.kernel_backend)
     server_args=prepare_server_args(defaults+remaining)
-    if args.kernel_backend=='native' and server_args.mamba_ssm_dtype!='float32':
+    if args.kernel_backend=='native' and getattr(server_args,'mamba_ssm_dtype',None)!='float32':
         parser.error('native FP32 comparison requires --mamba-ssm-dtype float32')
-    import json
-    config=json.loads((Path(server_args.model_path)/'config.json').read_text())
-    model_type=config.get('text_config',config).get('model_type',config.get('model_type'))
-    architectures={'qwen3_5':'gdn','qwen3_5_text':'gdn','kimi_linear':'kda'}
-    if model_type not in architectures:
-        parser.error(f'unsupported architecture {model_type}')
-    architecture=architectures[model_type]
-    os.environ['STEPQUANT_ARCHITECTURE']=architecture
-    default_budget=24 if architecture=="gdn" else 32
-    budget=args.writeback_sm_budget if args.writeback_sm_budget is not None else ('auto' if spec.name=='stepquant6' else default_budget)
-    os.environ['STEPQUANT_WRITEBACK_SMS']=str(budget)
+    if model_type is None:
+        model_type=model_type_from_path(server_args.model_path)
+        try:
+            architecture=model_architecture(model_type)
+        except ValueError as error:
+            parser.error(str(error))
+        check_sglang_version(model_type)
+        os.environ['STEPQUANT_MODEL_TYPE']=model_type
+        os.environ['STEPQUANT_ARCHITECTURE']=architecture
+        default_budget=24 if architecture=="gdn" else 32
+        budget=args.writeback_sm_budget if args.writeback_sm_budget is not None else ('auto' if spec.name=='stepquant6' else default_budget)
+        os.environ['STEPQUANT_WRITEBACK_SMS']=str(budget)
     try:
         run_server(server_args)
     finally:

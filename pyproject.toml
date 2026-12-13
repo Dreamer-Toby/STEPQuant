@@ -11,11 +11,13 @@ dependencies = ["torch>=2.5", "numpy>=1.24"]
 
 [project.optional-dependencies]
 qwen = ["transformers==5.8.1", "accelerate>=1.0", "safetensors>=0.4"]
+qwen4 = ["transformers>=5.26.0", "accelerate>=1.0", "safetensors>=0.4", "tiktoken>=0.7"]
 kimi = ["transformers==4.57.1", "accelerate>=1.0", "fla-core==0.4.1", "einops>=0.8", "tiktoken>=0.7"]
 data = ["datasets>=3"]
 test = ["pytest>=8"]
 fused = ["triton>=3.6", "cuda-bindings>=13.0"]
 sglang = ["sglang==0.5.12", "cuda-bindings>=13.0"]
+sglang-qwen4 = ["sglang>=1.0.0", "cuda-bindings>=13.0"]
 
 [project.scripts]
 stepquant = "stepquant.cli:main"

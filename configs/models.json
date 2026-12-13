@@ -13,6 +13,21 @@
       "Checkpoint chat template is used unchanged."
     ]
   },
+  "qwen4": {
+    "model_path": "/home/yaobc/model/Qwen4-35B-A3B",
+    "trust_remote_code": true,
+    "weights": "bf16",
+    "plans": {
+      "stepquant4": "artifacts/reproduction/plans/qwen4-stepquant4.pt",
+      "stepquant6": "artifacts/reproduction/plans/qwen4-stepquant6.pt"
+    },
+    "calibration_python": ".venv-qwen4/bin/python",
+    "reasoning_parser": "qwen4",
+    "protocol_notes": [
+      "Checkpoint chat template is used unchanged.",
+      "Qwen4 uses its reference tiktoken tokenizer (trust_remote_code=true); enable_thinking=false maps to reasoning_effort='off'."
+    ]
+  },
   "kimi": {
     "model_path": "/home/yaobc/model/Kimi-Linear-48B-A3B-Instruct",
     "trust_remote_code": true,
