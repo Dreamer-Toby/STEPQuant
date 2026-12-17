@@ -1,8 +1,10 @@
 # STEPQuant: When and Where Errors Matter in Delta-Rule Recurrent State Quantization
 
 <p align="center">
+  <a href="https://openreview.net/forum?id=OoetS6pSkM"><img alt="ICLR 2027 paper on OpenReview" src="imgs/badges/iclr2027.svg"></a>
   <a href="https://arxiv.org/abs/2609.38169"><img alt="arXiv paper" src="https://img.shields.io/badge/arXiv-2609.38169-b31b1b?style=flat-square&logo=arxiv"></a>
   <a href="https://github.com/Dreamer-Toby/STEPQuant"><img alt="GitHub code" src="https://img.shields.io/badge/GitHub-Code-2ea44f?style=flat-square&logo=github"></a>
+  <a href="https://mp.weixin.qq.com/s/PxtQIjq0ZSF54WltUs1p6A"><img alt="机器之心 · Synced coverage" src="imgs/badges/synced.svg"></a>
   <a href="REPRODUCTION.md"><img alt="Usage guide" src="https://img.shields.io/badge/Usage-Guide-4169e1?style=flat-square"></a>
 </p>
 
@@ -17,6 +19,8 @@ Your star means a lot to us in developing this project! ⭐⭐⭐
 
 ## 📰 News
 
+- [2026/12/18] 🎉 STEPQuant has been accepted to **ICLR 2027**!
+- [2026/12/12] 🚀 STEPQuant now supports **Qwen4-35BA3B** and serving with **SGLang ≥ 1.0**!
 - [2026/10/12] 🔥 STEPQuant ranked #3 on [🤗 Hugging Face Daily Papers](https://huggingface.co/papers/2609.38169)!
 - [2026/09/30] 📄 Our [paper](https://arxiv.org/abs/2609.38169) is available on arXiv.
 - [2026/09/29] 🚀 STEPQuant code is available in this repository.
