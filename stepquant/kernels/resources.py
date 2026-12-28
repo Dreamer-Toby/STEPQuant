@@ -1,5 +1,6 @@
 """A bounded-SM background stream; foreground stays on the primary context."""
 from dataclasses import dataclass
+import functools
 import torch
 
 
@@ -14,6 +15,19 @@ class WritebackResources:
 
 
 _resources = {}
+
+
+def stream_sms(stream, device):
+    """SMs a stream may use: its Green Context budget, or the whole device."""
+    for item in _resources.values():
+        if item.stream == stream and item.actual_sms:
+            return item.actual_sms
+    return _device_sms(torch.device(device))
+
+
+@functools.lru_cache(maxsize=None)
+def _device_sms(device):
+    return torch.cuda.get_device_properties(device).multi_processor_count
 
 
 def writeback_resources(device, sm_budget=32):

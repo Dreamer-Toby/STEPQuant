@@ -18,6 +18,8 @@ def saved_plan(tmp_path, architecture, bits=6):
         precisions=torch.tensor([4,6,8,16]).repeat(4,32)
     entry=dict(architecture=architecture,bits=precisions,
                impact=torch.linspace(.2,2.,512).reshape(4,128),value_group_size=32)
+    if architecture=='kda' and bits==4:
+        entry['column_groups']=4
     path=tmp_path/'plan.pt'
     torch.save(dict(format_version=2,state_format='stepquant',settings={'nominal_bits':bits},
                     plans={'model.layers.0.linear_attn':entry}),path)
