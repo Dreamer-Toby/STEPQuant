@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 
 _kernel_sha256={p.name:hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted((Path(__file__).parents[1]/'kernels').glob('*.py'))}
+                for p in sorted((Path(__file__).parents[1]/'kernels').iterdir()) if p.suffix in ('.py','.cu')}
 _moe_root=Path(os.environ['SGLANG_MOE_CONFIG_DIR']) if os.environ.get('SGLANG_MOE_CONFIG_DIR') else None
 from stepquant.device import tuning_identity, public_metadata
 _moe_sha256=json.loads(os.environ['STEPQUANT_MOE_TEMPLATE_SHA256']) if os.environ.get('STEPQUANT_MOE_TEMPLATE_SHA256') else (tuning_identity(_moe_root) if _moe_root else {})

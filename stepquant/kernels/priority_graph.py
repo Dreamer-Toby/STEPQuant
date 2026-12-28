@@ -37,7 +37,7 @@ class PriorityDecodeGraph(torch.cuda.CUDAGraph):
             params=_checked(driver.cuGraphKernelNodeGetParams(node))
             name=_checked(driver.cuFuncGetName(params.func))
             if isinstance(name,bytes):name=name.decode()
-            is_background=name=='fit' or name.startswith('fit_') or name.startswith('prepare_rows_kernel')
+            is_background=name in ('fit','kda_writeback') or name.startswith('fit_') or name.startswith('prepare_rows_kernel')
             # Green Context nodes retain their captured background priority.
             if not is_background:
                 value=driver.CUkernelNodeAttrValue()

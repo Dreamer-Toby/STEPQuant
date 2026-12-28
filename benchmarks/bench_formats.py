@@ -12,8 +12,8 @@ import torch
 import triton
 from stepquant.device import device_label, public_metadata
 from stepquant.formats import BASELINE_NAMES, FORMAT_NAMES, FormatPlan, get_format
-from stepquant.quantization import QuantizationPlan
-from stepquant.kernels.pool import PackedStatePool
+from stepquant.quantization import QuantizationPlan, check_column_groups
+from stepquant.kernels.kda_grouped import state_pool
 from stepquant.kernels.format_pool import FormatStatePool
 
 
@@ -22,8 +22,8 @@ def make_pool(name, architecture, heads, slots, writeback_stream=None, calibrati
     if spec.kind=='stepquant':
         validate_calibration(name,calibration)
         bits=calibration['bits'].to('cuda');impact=calibration['impact'].to('cuda')
-        plan=QuantizationPlan(architecture,bits,impact,calibration.get('value_group_size',32))
-        return PackedStatePool(plan,slots,128,writeback_stream=writeback_stream,storage=storage)
+        plan=QuantizationPlan(architecture,bits,impact,calibration.get('value_group_size',32),calibration.get('column_groups',1))
+        return state_pool(plan,128,storage)(plan,slots,128,writeback_stream=writeback_stream,storage=storage)
     bits=torch.full((heads,128),spec.bits,device='cuda',dtype=torch.int32)
     impact=torch.ones((heads,128),device='cuda')
     plan=FormatPlan(architecture,bits,impact)
@@ -61,7 +61,9 @@ def parse_args(argv=None):
         artifact=torch.load(a.plan,map_location='cpu',weights_only=True)
         if artifact.get('format_version')!=2:p.error('expected a version 2 STEPQuant calibration plan')
         plan_format=artifact.get('state_format')
-        if plan_format=='stepquant':plan_format='stepquant'+str(artifact['settings']['nominal_bits'])
+        if plan_format=='stepquant':
+            check_column_groups(artifact)
+            plan_format='stepquant'+str(artifact['settings']['nominal_bits'])
         a.formats=a.formats or ['fp32',plan_format]
         if plan_format not in ('stepquant4','stepquant6') or set(a.formats)-{'fp32',plan_format}:
             p.error('expected a calibration plan matching the requested format')
@@ -98,7 +100,7 @@ def main():
     a.formats=["fp32"]+[name for name in dict.fromkeys(a.formats) if name!="fp32"]
     report=dict(raw_inputs=a.raw_inputs,state_storage=a.state_storage,calibration=plan_metadata,async_writeback=a.async_writeback,primary_baseline="fp32",fp32_mode="auto",device=device_label(torch.cuda.get_device_name()),torch=torch.__version__,triton=triton.__version__,
                 scope='CUDA-graph per-layer microbenchmark; STEPQuant uses calibrated precision maps and row-impact factors; one weighted fit per STEPQuant state',
-                kernel_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path("stepquant/kernels").glob("*.py"))},results=[])
+                kernel_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(p for p in Path("stepquant/kernels").iterdir() if p.suffix in (".py",".cu"))},results=[])
     for arch in a.architectures:
         for name in a.formats:
             for batch in a.batch_sizes:

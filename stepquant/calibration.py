@@ -2,7 +2,7 @@
 from dataclasses import asdict
 import torch
 from .core import row_impact, impact_factors, lifetime_weight
-from .quantization import QuantizationPlan, fit_state
+from .quantization import QuantizationPlan, column_groups_for, fit_state
 from .allocation import allocate
 
 
@@ -44,7 +44,7 @@ class LayerStatistics:
                     tokens=self.count, sampled_states=self.sample_count)
 
 
-def _distortions(stat, candidates, impact, pivots, group_size, device):
+def _distortions(stat, candidates, impact, pivots, group_size, device, column_groups=1):
     architecture = stat['architecture']
     shape = impact.shape
     losses = []
@@ -54,7 +54,7 @@ def _distortions(stat, candidates, impact, pivots, group_size, device):
     for bit in candidates:
         bits = torch.full(shape, bit, dtype=torch.long, device=device)
         bits[pivots] = 16
-        plan = QuantizationPlan(architecture, bits, impact, group_size)
+        plan = QuantizationPlan(architecture, bits, impact, group_size, column_groups)
         total = 0
         for sample in stat['snapshots']:
             x = sample[None].to(device)
@@ -79,6 +79,7 @@ def calibrate(statistics, nominal_bits=6, pivots=None, horizon=2048,
 
     Qwen: initial DP -> rank allocated residual risk -> pivots -> residual DP.
     KDA: rank lifetime-weighted INT8-to-FP16 gain -> exclude pivots -> refit -> allocate.
+    KDA at 4 bits fits one column scale per bit-width; the other plans fit one per head.
     """
     if nominal_bits not in (4, 6) or not statistics:
         raise ValueError("provide statistics and nominal_bits=4 or 6")
@@ -86,13 +87,14 @@ def calibrate(statistics, nominal_bits=6, pivots=None, horizon=2048,
     architecture = statistics[names[0]]['architecture']
     if any(s['architecture'] != architecture for s in statistics.values()):
         raise ValueError("one architecture per calibration artifact")
+    column_groups = column_groups_for(architecture, nominal_bits)
     candidates = [2, 4, 6, 8] if nominal_bits == 4 else [4, 6, 8]
     info, all_cost, all_fp = {}, [], []
     for name in names:
         s = statistics[name]
         w = impact_factors(s['omega']).to(device)
         mask = torch.zeros_like(w, dtype=torch.bool)
-        d, fp = _distortions(s, candidates, w, mask, value_group_size, device)
+        d, fp = _distortions(s, candidates, w, mask, value_group_size, device, column_groups)
         lifetime = lifetime_weight(s['log_decay'], horizon)
         cost = (d * lifetime[..., None]).reshape(-1, len(candidates))
         info[name] = (w, lifetime, d.shape[:-1])
@@ -121,7 +123,7 @@ def calibrate(statistics, nominal_bits=6, pivots=None, horizon=2048,
             w, lifetime, unit_shape = info[name]
             size = lifetime.numel()
             mask = pivot_mask[offset:offset + size].reshape(w.shape).to(device)
-            d, _ = _distortions(statistics[name], candidates, w, mask, value_group_size, device)
+            d, _ = _distortions(statistics[name], candidates, w, mask, value_group_size, device, column_groups)
             revised.append((d * lifetime[..., None]).reshape(-1, len(candidates)))
             offset += size
         cost = torch.cat(revised)
@@ -134,7 +136,7 @@ def calibrate(statistics, nominal_bits=6, pivots=None, horizon=2048,
         bits = assignment[offset:offset + size].reshape(unit_shape)
         if architecture == 'gdn':
             bits = bits[:, None].expand(w.shape).clone()
-        plans[name] = asdict(QuantizationPlan(architecture, bits.cpu(), w.cpu(), value_group_size))
+        plans[name] = asdict(QuantizationPlan(architecture, bits.cpu(), w.cpu(), value_group_size, column_groups))
         offset += size
     return dict(format_version=2, plans=plans, settings=dict(nominal_bits=nominal_bits,
                 pivots=pivots, horizon=horizon, value_group_size=value_group_size,

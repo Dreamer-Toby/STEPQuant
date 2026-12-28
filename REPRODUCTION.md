@@ -30,6 +30,8 @@ Set the checkpoint paths and calibration Python executables in [`configs/models.
 
 Plans are saved in `artifacts/reproduction/plans/`. Use `--models qwen` or `--models kimi` to run one model.
 
+In Kimi, STEPQuant@4 mixes 2/4/6/8-bit key rows within a head and stores one FP16 column scale per bit-width. Earlier versions shared one column scale per head; their Kimi STEPQuant@4 plans are refused, so run the command above again. Qwen and STEPQuant@6 plans stay valid.
+
 ## 3. Serve
 
 Qwen example with STEPQuant@6:

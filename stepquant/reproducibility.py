@@ -24,7 +24,7 @@ def file_sha256(path):
 
 def source_identity():
     root = Path(__file__).parent
-    return {str(p.relative_to(root)): file_sha256(p) for p in sorted(root.rglob('*.py'))}
+    return {str(p.relative_to(root)): file_sha256(p) for p in sorted(root.rglob('*')) if p.suffix in ('.py', '.cu')}
 
 
 def checkpoint_identity(path):

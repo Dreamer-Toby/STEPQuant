@@ -9,7 +9,7 @@ import types
 import torch
 from .core import delta_step
 from .calibration import LayerStatistics
-from .quantization import QuantizationPlan, StateCodec, PackedState
+from .quantization import QuantizationPlan, StateCodec, PackedState, check_column_groups
 
 
 _GDN_MODULES = (
@@ -120,6 +120,8 @@ class ModelAdapter:
     def __init__(self, model, artifact=None, collect=False, sample_every=8, max_snapshots=64):
         if artifact is not None and artifact.get('format_version') != 2:
             raise ValueError('unsupported STEPQuant plan format; regenerate calibration')
+        if artifact is not None:
+            check_column_groups(artifact)
         self.model = model
         self.handles, self.originals, self.statistics, self.codecs = [], [], {}, {}
         self.last_bytes = {}

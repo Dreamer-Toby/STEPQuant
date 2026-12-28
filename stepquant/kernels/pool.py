@@ -19,6 +19,8 @@ def _capture_id(stream):
 def packed_layout(plan,value_dim,storage='packed'):
     if storage not in ('packed','byte'):
         raise ValueError('state storage must be packed or byte')
+    if getattr(plan,'column_groups',1)!=1:
+        raise ValueError('column_groups=4 requires K = V = 128 and packed storage (see kda_grouped)')
     bits=plan.bits.cpu().tolist()
     offsets,rows,columns=[],[],[]
     cursor=0
@@ -284,16 +286,17 @@ class PackedStatePool:
             self._schedule_writeback(update_key,decay,delta,partial,stable_slots)
         return out
 
-    def _schedule_writeback(self,update_key,decay,delta,partial,stable_slots):
+    def _schedule_writeback(self,*tensors):
+        """Queue ``_finish_update(*tensors)``; every tensor is indexed by batch and the last one holds the slots."""
         if self.deferred is not None:
-            self.deferred.append((self,update_key,decay,delta,partial,stable_slots))
+            self.deferred.append((self,*tensors))
             return
         self.writeback_stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.stream(self.writeback_stream):
-            self._finish_update(update_key,decay,delta,partial,stable_slots)
+            self._finish_update(*tensors)
             self.graph_ready.record()
             self.ready.record()
-        for tensor in (update_key,decay,delta,partial,stable_slots):
+        for tensor in tensors:
             tensor.record_stream(self.writeback_stream)
         self.ready_capture=_capture_id(torch.cuda.current_stream(self.device)) if torch.cuda.is_current_stream_capturing() else None
         self.completion=self.graph_ready if self.ready_capture is not None else self.ready

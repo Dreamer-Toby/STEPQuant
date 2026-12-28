@@ -25,6 +25,9 @@ stepquant = "stepquant.cli:main"
 [tool.setuptools.packages.find]
 include = ["stepquant*"]
 
+[tool.setuptools.package-data]
+"stepquant.kernels" = ["*.cu"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

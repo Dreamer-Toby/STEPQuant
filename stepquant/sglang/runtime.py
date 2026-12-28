@@ -11,8 +11,9 @@ import os
 import re
 import weakref
 import torch
-from stepquant.quantization import QuantizationPlan
+from stepquant.quantization import QuantizationPlan, check_column_groups
 from stepquant.kernels.pool import PackedStatePool
+from stepquant.kernels.kda_grouped import page_bytes, state_pool
 from stepquant.formats import get_format, FormatPlan
 from stepquant.kernels.format_pool import FormatStatePool, format_layout
 
@@ -60,6 +61,8 @@ def local_plans(layer_ids,heads,device,keys=128):
     if spec.kind != "stepquant" and expected != spec.name:
         raise ValueError(f"plan format {expected} does not match {spec.name}")
     cls=QuantizationPlan if spec.kind=="stepquant" else FormatPlan
+    if cls is QuantizationPlan:
+        check_column_groups(artifact())
     mapping={}
     for name,entry in artifact()['plans'].items():
         match=re.search(r'\.layers\.(\d+)\.',name)
@@ -68,12 +71,11 @@ def local_plans(layer_ids,heads,device,keys=128):
         mapping[int(match[1])]=entry
     plans=[]
     for layer in layer_ids:
-        p=cls(**{k:v for k,v in mapping[layer].items() if k in ("architecture","bits","impact","value_group_size")})
+        p=cls(**{f.name:mapping[layer][f.name] for f in dataclasses.fields(cls) if f.name in mapping[layer]})
         if p.bits.shape[0]!=heads*world:
             raise ValueError('calibration head count does not match tensor-parallel shard')
         sl=slice(rank*heads,(rank+1)*heads)
-        plans.append(cls(p.architecture,p.bits[sl].contiguous(),p.impact[sl].contiguous(),
-                                      p.value_group_size).to(device))
+        plans.append(dataclasses.replace(p,bits=p.bits[sl].contiguous(),impact=p.impact[sl].contiguous()).to(device))
     return plans
 
 
@@ -123,10 +125,10 @@ def pool_init(original,self,**kwargs):
                     resources.requested_sms,resources.actual_sms,resources.total_sms)
         os.environ['STEPQUANT_WRITEBACK_ACTUAL_SMS']=str(resources.actual_sms)
     spec=state_format()
-    state_pool=PackedStatePool
+    storage=os.environ.get('STEPQUANT_STATE_STORAGE','packed')
     workspace={}
-    pages=TemporalPages([(state_pool(p,kwargs['size']+1,values,writeback_stream=stream,writeback_workspace=workspace,
-                         writeback_chunk=chunk,storage=os.environ.get('STEPQUANT_STATE_STORAGE','packed')) if spec.kind=='stepquant'
+    pages=TemporalPages([(state_pool(p,values,storage)(p,kwargs['size']+1,values,writeback_stream=stream,writeback_workspace=workspace,
+                         writeback_chunk=chunk,storage=storage) if spec.kind=='stepquant'
                           else FormatStatePool(p,kwargs['size']+1,values,spec,writeback_stream=stream)) for p in plans])
     self.mamba_cache=dataclasses.replace(self.mamba_cache,temporal=pages)
     self.mem_usage=self.mamba_cache.mem_usage_bytes()/1024**3
@@ -394,13 +396,12 @@ def validate_runner(original,self,*args,**kwargs):
 
 
 def size_pool(original,self,total_rest_memory):
-    from stepquant.kernels.pool import packed_layout
     params=self.mambaish_config.mamba2_cache_params
     heads,values,keys=params.shape.temporal
     plans=local_plans(params.layers,heads,'cpu',keys)
     conv_bytes=sum(__import__('math').prod(shape) for shape in params.shape.conv)*params.dtype.conv.itemsize*len(params.layers)
     spec=state_format()
-    compact=conv_bytes+sum((packed_layout(p,values,os.environ.get("STEPQUANT_STATE_STORAGE","packed")) if spec.kind=="stepquant" else format_layout(p,values,spec))[-1] for p in plans)
+    compact=conv_bytes+sum(page_bytes(p,values,os.environ.get("STEPQUANT_STATE_STORAGE","packed")) if spec.kind=="stepquant" else format_layout(p,values,spec)[-1] for p in plans)
     dense=params.mamba_cache_per_req
     server=self.server_args
     if server.max_mamba_cache_size is None and not (server.disable_radix_cache and server.max_running_requests is not None):
@@ -424,14 +425,13 @@ def size_pool(original,self,total_rest_memory):
 
 
 def size_pool_v1(original,self,total_rest_memory):
-    from stepquant.kernels.pool import packed_layout
     from sglang.srt.runtime_context import get_context,get_memory,get_schedule
     params=self.mambaish_config.mamba2_cache_params
     heads,values,keys=params.shape.temporal
     plans=local_plans(params.layers,heads,'cpu',keys)
     conv_bytes=sum(__import__('math').prod(shape) for shape in params.shape.conv)*params.dtype.conv.itemsize*len(params.layers)
     spec=state_format()
-    compact=conv_bytes+sum((packed_layout(p,values,os.environ.get("STEPQUANT_STATE_STORAGE","packed")) if spec.kind=="stepquant" else format_layout(p,values,spec))[-1] for p in plans)
+    compact=conv_bytes+sum(page_bytes(p,values,os.environ.get("STEPQUANT_STATE_STORAGE","packed")) if spec.kind=="stepquant" else format_layout(p,values,spec)[-1] for p in plans)
     dense=params.mamba_cache_per_req
     extra_per_slot=int(getattr(self,'extra_mamba_cache_bytes_per_req',0))
     sched=get_schedule()
