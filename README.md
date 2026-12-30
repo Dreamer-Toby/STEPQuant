@@ -51,6 +51,16 @@ Allocation is calibrated once; packed-state kernels and asynchronous writeback k
 | Qwen3.8-27B | 80.60 | 71.86 | 45.04 | **80.59** | **80.51** |
 | Kimi-Linear-48B-A3B-Instruct | 61.52 | 56.02 | 45.70 | **61.47** | **58.52** |
 
+**Thinking mode in the paper's long-generation results**
+
+| Model | Thinking mode |
+| :-- | :-- |
+| Qwen3.8-27B | On |
+| Kimi-Linear-48B-A3B-Instruct (KDA) | Not available (the model has no thinking mode) |
+| Qwen3.6-35B-A3B (MoE), Qwen3.6-27B, Qwen3.5-9B | Off |
+
+Short-generation tasks run with thinking disabled for all models.
+
 <p align="center">
   <a href="imgs/fig3.png"><img src="imgs/fig3.png" alt="STEPQuant lowers serving memory and state-update time for Qwen and Kimi." width="100%"></a>
 </p>
