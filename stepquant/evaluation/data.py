@@ -5,6 +5,19 @@ import json
 from pathlib import Path
 
 
+STEP_BY_STEP = 'Please reason step by step, and put your final answer within \\boxed{}.'
+
+
+def model_protocol(config, model):
+    """Apply a model's "thinking": false; every other model keeps the released protocol."""
+    if model.get('thinking', True) or not config['chat_template_kwargs']['enable_thinking']:
+        return config
+    config = dict(config, chat_template_kwargs={'enable_thinking': False})
+    if config['name'] in ('aime2026', 'hmmt_feb2026', 'math500'):
+        config['prompt_instruction'] = STEP_BY_STEP
+    return config
+
+
 def protocol_identity(config):
     protocol = {k: v for k, v in config.items() if k != 'protocol_notes'}
     return hashlib.sha256(json.dumps(protocol, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]

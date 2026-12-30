@@ -15,11 +15,11 @@ def choices_prompt(question, choices):
     return question+'\n\n'+'\n'.join(f'{chr(65+i)}. {value}' for i,value in enumerate(choices))
 
 
-def render(name, row, index, seed=0):
+def render(name, row, index, seed=0, instruction=None):
     identifier=str(row.get('task_id',row.get('question_id',row.get('id',index))))
     answer=None
     if name in ('aime2026','hmmt_feb2026','math500'):
-        prompt=row['problem']+'\n\nSolve the problem and put your final answer in \\boxed{}.'
+        prompt=row['problem']+'\n\n'+(instruction or 'Solve the problem and put your final answer in \\boxed{}.')
         answer=str(row['answer'])
     elif name=='gpqa_diamond':
         choices=[row[f'Incorrect Answer {i}'] for i in (1,2,3)]+[row['Correct Answer']]
@@ -124,7 +124,7 @@ def prepare(config, output, upstream='artifacts/upstream', local=None):
         provenance=dict(**spec,resolved_revision=revision,data_sha256=tasks_digest(rows))
     if config.get('expected_tasks',len(rows))!=len(rows):
         raise ValueError(f'expected {config["expected_tasks"]} tasks, received {len(rows)}')
-    tasks=[render(name,row,i,config['seed']) for i,row in enumerate(rows)]
+    tasks=[render(name,row,i,config['seed'],config.get('prompt_instruction')) for i,row in enumerate(rows)]
     if len({t['id'] for t in tasks})!=len(tasks):
         raise ValueError('source has duplicate IDs')
     output.parent.mkdir(parents=True,exist_ok=True)
