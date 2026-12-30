@@ -1,0 +1,34 @@
+{
+  "qwen36_27b": {
+    "model_path": "/home/yaobc/model/Qwen3.6-27B",
+    "trust_remote_code": false,
+    "weights": "bf16",
+    "thinking": false,
+    "plans": {
+      "stepquant4": "artifacts/reproduction_extended/plans/qwen36_27b-stepquant4.pt",
+      "stepquant6": "artifacts/reproduction_extended/plans/qwen36_27b-stepquant6.pt"
+    },
+    "calibration_python": ".venv-runtime/bin/python",
+    "reasoning_parser": "qwen3",
+    "protocol_notes": [
+      "Checkpoint chat template is used unchanged.",
+      "The paper evaluates this model with thinking disabled on every benchmark."
+    ]
+  },
+  "qwen35_9b": {
+    "model_path": "/home/yaobc/model/Qwen3.5-9B",
+    "trust_remote_code": false,
+    "weights": "bf16",
+    "thinking": false,
+    "plans": {
+      "stepquant4": "artifacts/reproduction_extended/plans/qwen35_9b-stepquant4.pt",
+      "stepquant6": "artifacts/reproduction_extended/plans/qwen35_9b-stepquant6.pt"
+    },
+    "calibration_python": ".venv-runtime/bin/python",
+    "reasoning_parser": "qwen3",
+    "protocol_notes": [
+      "Checkpoint chat template is used unchanged.",
+      "The paper evaluates this model with thinking disabled on every benchmark."
+    ]
+  }
+}

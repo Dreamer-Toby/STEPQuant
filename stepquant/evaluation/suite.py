@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from .pipeline import request, run
-from .data import FrozenTasks, prepare_protocol, protocol_identity
+from .data import FrozenTasks, model_protocol, prepare_protocol, protocol_identity
 from .grade import grade
 from stepquant.formats import get_format
 from stepquant.sglang.config import request_limit, graph_batches
@@ -123,6 +123,7 @@ def main():
     for name in a.benchmarks:
         names.extend([n for n,c in available.items() if name=='all' or c['workload']==name] if name in ('all','long','short') else [name])
     configs=[available[n] for n in dict.fromkeys(names)]
+    protocols={m:[model_protocol(c,models[m]) for c in configs] for m in a.models}
     formats=sorted(p.stem for p in Path('configs/formats').glob('*.json')) if a.formats==['all'] else a.formats
     root=Path(a.output);root.mkdir(parents=True,exist_ok=True)
     launches={}
@@ -136,11 +137,13 @@ def main():
                     launches[model_name,fmt,workload]=server_command(a,models[model_name],fmt,workload)
     tasks={}
     if not a.dry_run:
-        for c in configs:
+        for c in itertools.chain.from_iterable(protocols.values()):
+            key=protocol_identity(c)
+            if key in tasks:continue
             path=Path(a.data_dir)/f"{c['name']}.jsonl"
             path=prepare_protocol(c,path,a.upstream)
-            tasks[c['name']]=FrozenTasks(path,c)
-            print(f"Verified {c['name']}: {len(tasks[c['name']])} tasks",flush=True)
+            tasks[key]=FrozenTasks(path,c)
+            print(f"Verified {c['name']}: {len(tasks[key])} tasks",flush=True)
     if a.prepare_only:return
     for model_name in a.models:
         model=models[model_name]
@@ -154,10 +157,11 @@ def main():
                         print(json.dumps(dict(model=model_name,format=fmt,workload=workload,command=cmd)));continue
                 else:cap=request_limit(workload,a.max_running_requests)
                 def evaluate():
-                    for base in configs:
+                    for base in protocols[model_name]:
                         if base['workload']!=workload:continue
-                        out=dest/base['name']/protocol_identity(base);c=dict(base,max_running_requests=cap)
-                        selected=tasks[c['name']]
+                        key=protocol_identity(base)
+                        out=dest/base['name']/key;c=dict(base,max_running_requests=cap)
+                        selected=tasks[key]
                         if a.limit_tasks:selected=list(itertools.islice(selected,a.limit_tasks))
                         if a.max_tokens:c['sampling']=dict(c['sampling'],max_tokens=a.max_tokens)
                         if a.samples:c['samples']=a.samples
@@ -166,7 +170,7 @@ def main():
                         if a.grade_only:
                             # Exact generation settings, including smoke overrides, come from the manifest.
                             c=json.loads((out/'manifest.json').read_text())['config']
-                            if c.get('selected_tasks'):selected=list(itertools.islice(tasks[c['name']],c['selected_tasks']))
+                            if c.get('selected_tasks'):selected=list(itertools.islice(tasks[key],c['selected_tasks']))
                         else:run(c,selected,out,url)
                         grade(c,selected,out,a.upstream,a.processes)
                 if a.grade_only:evaluate();continue
