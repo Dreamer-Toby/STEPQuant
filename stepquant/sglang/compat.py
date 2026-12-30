@@ -22,6 +22,8 @@ def package_version(name):
 MODEL_ARCHITECTURES = {
     'qwen3_5': 'gdn',
     'qwen3_5_text': 'gdn',
+    'qwen3_5_moe': 'gdn',
+    'qwen3_5_moe_text': 'gdn',
     'qwen4': 'gdn',
     'qwen4_text': 'gdn',
     'qwen4_moe': 'gdn',

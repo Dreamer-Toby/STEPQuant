@@ -83,15 +83,15 @@ When generation settings change, frozen task files receive a separate protocol s
 
 ### Extended models
 
-Qwen3.6-27B (`qwen36_27b`) and Qwen3.5-9B (`qwen35_9b`) are configured separately in [`configs/models_extended.json`](configs/models_extended.json). It has the same format as `configs/models.json`, plus `"thinking": false`: the paper evaluates both models with thinking disabled on every task. Sampling settings and samples per question match the main models; AIME, HMMT, and MATH-500 prompts ask for step-by-step reasoning. Both models use the `qwen` environments.
+Qwen3.6-35B-A3B (`qwen36_35b`, MoE), Qwen3.6-27B (`qwen36_27b`), and Qwen3.5-9B (`qwen35_9b`) are configured separately in [`configs/models_extended.json`](configs/models_extended.json). It has the same format as `configs/models.json`, plus `"thinking": false`: the paper evaluates these models with thinking disabled on every task. Sampling settings and samples per question match the main models; AIME, HMMT, and MATH-500 prompts ask for step-by-step reasoning. All three use the `qwen` environments.
 
 ```bash
 .venv-eval/bin/python -m stepquant.reproduction \
-  --models-config configs/models_extended.json --models qwen36_27b qwen35_9b \
+  --models-config configs/models_extended.json --models qwen36_35b qwen36_27b qwen35_9b \
   --formats stepquant4 stepquant6 --devices 0,1,2,3 --output artifacts/reproduction_extended
 
 .venv-eval/bin/python -m stepquant.evaluation.suite \
-  --models-config configs/models_extended.json --models qwen36_27b qwen35_9b \
+  --models-config configs/models_extended.json --models qwen36_35b qwen36_27b qwen35_9b \
   --benchmarks long --formats fp32 stepquant4 stepquant6 \
   --server-python .venv-serving/bin/python --devices 0,1,2,3 --tp 4
 ```

@@ -14,6 +14,7 @@ from .quantization import QuantizationPlan, StateCodec, PackedState, check_colum
 
 _GDN_MODULES = (
     'Qwen3_5GatedDeltaNet',
+    'Qwen3_5MoeGatedDeltaNet',
     'Qwen4TextGatedDeltaNet',
     'Qwen4MoeTextGatedDeltaNet',
     'Qwen4ExpTextGatedDeltaNet',
