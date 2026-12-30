@@ -77,6 +77,8 @@ Results are saved under `artifacts/evaluation/`. Use `--benchmarks long` or `--b
 
 Short tasks use zero-shot greedy generation, at most **2048 output tokens**, and **thinking disabled**. Long-generation task settings and official grader revisions are recorded in `configs/evaluation/`. Both HumanEval+ and MBPP+ are provided through EvalPlus.
 
+GPQA Diamond accuracy uses the last answer letter the model states, with or without parentheses, then a boxed letter, then the official parser. The official parser alone only reads letters in parentheses, so it counts "The correct answer is D" as wrong; its score is saved as `accuracy_official_parser` in `scores.json`.
+
 When generation settings change, frozen task files receive a separate protocol snapshot and results use a protocol-specific directory. Previous task files and results remain intact.
 
 ### Extended models
