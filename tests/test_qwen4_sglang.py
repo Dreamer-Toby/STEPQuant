@@ -17,11 +17,12 @@ def test_qwen4_architecture_and_decoder_hooks(model_type):
 
 
 def test_legacy_and_kimi_decoder_hooks():
-    assert compat.model_architecture('qwen3_5') == 'gdn'
-    assert compat.decoder_layer_hooks('qwen3_5_text', 'gdn') == (
-        'models.qwen3_5.Qwen3_5LinearDecoderLayer.forward',
-        'models.qwen3_5.Qwen3_5AttentionDecoderLayer.forward',
-    )
+    for model_type in ('qwen3_5', 'qwen3_5_text', 'qwen3_5_moe', 'qwen3_5_moe_text'):
+        assert compat.model_architecture(model_type) == 'gdn'
+        assert compat.decoder_layer_hooks(model_type, 'gdn') == (
+            'models.qwen3_5.Qwen3_5LinearDecoderLayer.forward',
+            'models.qwen3_5.Qwen3_5AttentionDecoderLayer.forward',
+        )
     assert compat.model_architecture('kimi_linear') == 'kda'
     assert compat.decoder_layer_hooks('kimi_linear', 'kda') == (
         'models.kimi_linear.KimiDecoderLayer.forward',

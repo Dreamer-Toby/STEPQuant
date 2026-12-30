@@ -9,6 +9,8 @@ from unittest.mock import patch
 _QWEN_TEXT_MODELS = {
     'qwen3_5': ('Qwen3_5ForCausalLM', 'Qwen3_5TextConfig', True),
     'qwen3_5_text': ('Qwen3_5ForCausalLM', 'Qwen3_5TextConfig', False),
+    'qwen3_5_moe': ('Qwen3_5MoeForCausalLM', 'Qwen3_5MoeTextConfig', True),
+    'qwen3_5_moe_text': ('Qwen3_5MoeForCausalLM', 'Qwen3_5MoeTextConfig', False),
     'qwen4': ('Qwen4ForCausalLM', 'Qwen4TextConfig', True),
     'qwen4_text': ('Qwen4ForCausalLM', 'Qwen4TextConfig', False),
     'qwen4_moe': ('Qwen4MoeForCausalLM', 'Qwen4MoeTextConfig', True),

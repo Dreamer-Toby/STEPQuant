@@ -25,7 +25,7 @@ LONG = {
 
 
 def test_extended_models_share_the_main_config_format():
-    assert set(EXTENDED) == {'qwen36_27b', 'qwen35_9b'} and not set(MAIN) & set(EXTENDED)
+    assert set(EXTENDED) == {'qwen36_35b', 'qwen36_27b', 'qwen35_9b'} and not set(MAIN) & set(EXTENDED)
     for model in EXTENDED.values():
         assert set(model) == set(MAIN['qwen']) | {'thinking'}
 
