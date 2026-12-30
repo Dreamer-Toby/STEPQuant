@@ -38,6 +38,20 @@ def letter_answer(text):
     return match[1] if match else None
 
 
+# The official GPQA parser only reads letters in parentheses, but models also write "The correct answer is D".
+# Read the last stated answer (parentheses optional), then a boxed letter, then fall back to the official parser.
+GPQA_STATED=re.compile(r'(?i:correct answer is|answer is|answer\s*:)\s*\**\s*\(?\s*\**\s*([A-D])(?![A-Za-z])')
+GPQA_BOXED=re.compile(r'\\boxed\{\s*\(?([A-D])\)?\s*\}')
+
+
+def gpqa_letter(text,official):
+    stated=GPQA_STATED.findall(text)
+    if stated:return stated[-1]
+    boxed=GPQA_BOXED.findall(text)
+    if boxed:return boxed[-1]
+    return official(text)
+
+
 def grade(config,tasks,run_dir,upstream='artifacts/upstream',processes=4):
     root=Path(run_dir)
     manifest=json.loads((root/'manifest.json').read_text())
@@ -116,13 +130,17 @@ def grade(config,tasks,run_dir,upstream='artifacts/upstream',processes=4):
                 elif kind=='math500':
                     correct=bool(verify(parse('\\boxed{'+task['answer']+'}'),parse(text)))
                 elif kind=='gpqa':
-                    correct=gpqa_parse(text)==task['answer']
+                    details.append(dict(sample_id=record['sample_id'],correct=gpqa_letter(text,gpqa_parse)==task['answer'],
+                                        official_correct=gpqa_parse(text)==task['answer']))
+                    continue
                 elif kind=='generated_exact_match':
                     correct=(text.strip()==task['answer']) if config['name']=='lambada' else letter_answer(text)==task['answer']
                 else:
                     raise ValueError(kind)
                 details.append(dict(sample_id=record['sample_id'],correct=correct))
         result=dict(accuracy=sum(d['correct'] for d in details)/len(details),samples=len(details),details=details)
+        if kind=='gpqa':
+            result['accuracy_official_parser']=sum(d['official_correct'] for d in details)/len(details)
         if kind=='ifbench':
             result['loose_accuracy']=sum(d['loose'] for d in details)/len(details)
             result['strict_instruction_accuracy']=sum(sum(d['instructions']) for d in details)/sum(len(d['instructions']) for d in details)

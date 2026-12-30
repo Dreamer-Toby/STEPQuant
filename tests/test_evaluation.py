@@ -59,3 +59,38 @@ def test_pipeline_resume_and_identity(tmp_path,monkeypatch,cap):
     state['stepquant_state_format']='sym_int8_g128'
     with pytest.raises(ValueError,match='mismatch'):
         run(config,tasks,tmp_path,'http://local',workers=2)
+
+
+@pytest.mark.parametrize('text,expected',[
+ ('The correct answer is (C)','C'),
+ ('The correct answer is D','D'),
+ ('... so (A) is wrong.\n\n**The correct answer is B.**','B'),
+ ('**Answer:** A','A'),
+ ('the answer is (A) at first, but the correct answer is C.','C'),
+ (r'final: \boxed{B}','B'),
+ ('the answer is a function of x','official'),
+ ('the answer is Absolutely clear','official'),
+ ('no statement here','official'),
+])
+def test_gpqa_letter_accepts_answers_without_parentheses(text,expected):
+    from stepquant.evaluation.grade import gpqa_letter
+    assert gpqa_letter(text,lambda _:'official')==expected
+
+
+def test_gpqa_scores_stated_letters_and_reports_the_official_parser(tmp_path,monkeypatch):
+    from stepquant.evaluation import grade as module
+    (tmp_path/'baselines').mkdir()
+    (tmp_path/'baselines/closed_book.py').write_text(
+        'class AnswerPredictor:\n    @staticmethod\n    def parse_sampled_answer(answer):\n'
+        "        match = re.search(r'answer is \\((.)\\)', answer)\n"
+        '        return match.group(1) if match and match.group(1) in AnswerPredictor.LETTER_TO_INDEX else None\n')
+    monkeypatch.setattr(module,'use',lambda name,upstream:tmp_path)
+    config=dict(name='gpqa_diamond',grader='gpqa',samples=1)
+    tasks=[dict(id=str(i),answer='D') for i in range(4)]
+    answers=['The correct answer is (D)','The correct answer is D','The correct answer is A','Unsure.']
+    (tmp_path/'manifest.json').write_text(json.dumps(dict(config=config,tasks_sha256=digest(tasks),run_hash='fixture')))
+    (tmp_path/'responses.jsonl').write_text(''.join(json.dumps(dict(sample_id=f"{t['id']}:0",task_id=t['id'],sample=0,
+        answer=a,finish_reason='stop',run_hash='fixture'))+'\n' for t,a in zip(tasks,answers)))
+    result=module.grade(config,tasks,tmp_path)
+    assert (result['accuracy'],result['accuracy_official_parser'])==(.5,.25)
+    assert [(d['correct'],d['official_correct']) for d in result['details']]==[(True,True),(True,False),(False,False),(False,False)]
